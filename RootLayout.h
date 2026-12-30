@@ -105,7 +105,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
     *why = "GPT entries CRC";
     return false;
   }
-  static const char wanted[] = "userdata";
+  static const char *const wantedNames[] = {"macos", "userdata"};
   bool found = false;
   for (uint32_t index = 0; index < count; index++) {
     const uint8_t *entry = gScratch + index * 128;
@@ -122,16 +122,28 @@ static bool findRootLayout (RootLayout *layout, const char **why)
         return false;
       }
     }
-    bool match = true;
-    for (unsigned c = 0; c < sizeof (wanted); c++) {
-      if (entry[56 + 2 * c] != static_cast<uint8_t> (wanted[c]) || entry[57 + 2 * c] != 0) {
-        match = false;
-        break;
+  }
+  /* Name selection is a separate, priority-ordered pass so entry order never
+   * decides: a dedicated "macos" partition wins over "userdata" wherever it
+   * sits (macOS + HyperOS coexistence layout); "userdata" remains the
+   * single-boot / Android-only fallback. */
+  for (unsigned w = 0; w < sizeof (wantedNames) / sizeof (wantedNames[0]) && !found; ++w) {
+    const char *wanted = wantedNames[w];
+    for (uint32_t index = 0; index < count; index++) {
+      const uint8_t *entry = gScratch + index * 128;
+      if (!rootEntryUsed (entry)) continue;
+      bool match = true;
+      unsigned c = 0;
+      for (; wanted[c] != '\0'; ++c) {
+        if (entry[56 + 2 * c] != static_cast<uint8_t> (wanted[c]) || entry[57 + 2 * c] != 0) {
+          match = false;
+          break;
+        }
       }
-    }
-    if (match) {
+      if (!match) continue;
+      if (entry[56 + 2 * c] != 0 || entry[57 + 2 * c] != 0) continue;   /* longer name, not exact */
       if (found) {
-        *why = "duplicate userdata partition";
+        *why = "duplicate partition";
         return false;
       }
       layout->userdataFirst = le64 (entry + 32);
